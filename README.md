@@ -40,7 +40,7 @@ of four modelled execution scenarios (F0–F3).
 | `configs/base/` | Market data configurations (expected paths, initial capital, risk-free series) |
 | `docs/hyperparameters.md` | Search spaces, all selected values, fixed settings and networks |
 | `docs/data.md` | Data schema, universes, splits and sources |
-| `unit_tests/` | Contract tests for the execution model and environment |
+| `unit_tests/` | Contract tests for the execution model, environment, runner and statistical inference |
 
 ## Friction ladder
 
@@ -62,7 +62,7 @@ Python 3.10 is the tested version.
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt          # CPU only, no PyTorch
-python -m pytest -q unit_tests -k 'not primary_evaluation and not calibration'
+python -m pytest -q unit_tests
 python tools/synthetic_friction_example.py
 ```
 

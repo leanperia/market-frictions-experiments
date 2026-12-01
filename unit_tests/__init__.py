@@ -1,1 +1,1 @@
-"""LeanThesis test support package."""
+"""Test support package for market-frictions-experiments."""

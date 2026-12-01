@@ -152,7 +152,7 @@ The thread count also changes the order of the sums: use 1 thread for non-RL
 cells and 2 for RL cells (`--threads-per-cell`, `--threads`) to repeat the
 study bit for bit.
 
-### Results of the parity check
+### Workstation parity check (AVX2 vs AVX-512)
 
 Computer: AMD Ryzen 7 7700 (AVX-512), Python 3.10.20, NumPy 2.2.6, pandas 2.2.3,
 SciPy 1.15.3, scikit-learn 1.7.2, PyTorch 2.12.0, Stable-Baselines3 2.8.0

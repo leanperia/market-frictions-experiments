@@ -285,14 +285,49 @@ def test_model_option_is_rl_only(synthetic):
 def test_grid_runs_selected_cells_and_skips_done(synthetic, capsys):
     argv = ["--manifest", str(synthetic["manifest_path"]), "--data-root", str(synthetic["data_root"]),
             "--output-root", str(synthetic["out"]), "--group", "non_rl", "--strategy", "ubah", "ucrp",
-            "--friction", "F2", "--workers", "2"]
+            "--friction", "F2", "--workers", "2", "--asset-diagnostics"]
     assert grid_main(argv) == 0
     assert (synthetic["out"] / "pse__ubah__F2__seed1" / "summary.json").exists()
+    assert (synthetic["out"] / "pse__ubah__F2__seed1" / "backtest" / "asset_diagnostics.csv").exists()
     assert (synthetic["out"] / "pse__ucrp__F2__seed1" / "summary.json").exists()
     assert (synthetic["out"] / "logs" / "pse__ubah__F2__seed1.log").exists()
     capsys.readouterr()
     assert grid_main(argv) == 0
     assert "2 already done, 0 to run" in capsys.readouterr().out
+
+    # Mutating a cell's recorded config_sha256 must NOT be silently skipped by run_grid.
+    summary_path = synthetic["out"] / "pse__ubah__F2__seed1" / "summary.json"
+    stale = json.loads(summary_path.read_text())
+    stale["config_sha256"] = "0" * 64
+    summary_path.write_text(json.dumps(stale))
+    assert grid_main(argv) == 1
+    assert grid_main(argv + ["--force"]) == 0
+
+
+def test_outage_calendar_resolves_under_external_data_root(synthetic):
+    cal_dir = synthetic["data_root"] / "outages"
+    cal_dir.mkdir(parents=True, exist_ok=True)
+    cal_path = cal_dir / "pse_outages.yaml"
+    cal_path.write_text(yaml.safe_dump({"outages": [{"date": "2023-06-20", "reason": "synthetic"}]}))
+    cfg = rc.build_cell_config(synthetic["manifest"], Cell("pse", "ucrp", "F3", 1))
+    cfg["friction"]["layers"].append({"name": "outages", "params": {"calendar": "data/outages/pse_outages.yaml"}})
+    env = rc.build_env(cfg, "test", synthetic["data_root"], seed=1)
+    assert env is not None
+    # Logical config must stay unmutated so config_sha256 is independent of data_root.
+    assert cfg["friction"]["layers"][-1]["params"]["calendar"] == "data/outages/pse_outages.yaml"
+    env.close()
+
+
+def test_threads_flag_sets_blas_threads(synthetic):
+    out = rc.run_cell(
+        Cell("pse", "ubah", "F0", 1),
+        data_root=synthetic["data_root"],
+        output_root=synthetic["out"],
+        manifest=synthetic["manifest"],
+        threads=1,
+    )
+    summary = json.loads((Path(out["result_dir"]) / "summary.json").read_text())
+    assert summary["runtime"]["blas_num_threads"] == 1
 
 
 def test_rl_cell_smoke(synthetic):
@@ -305,14 +340,34 @@ def test_rl_cell_smoke(synthetic):
     summary = json.loads((result / "summary.json").read_text())
     assert summary["training_performed"] is True
     assert summary["total_timesteps"] == 128
+    assert summary["model_sha256"] is None
     assert (result / "checkpoint" / "model.zip").exists()
+
+    # Eval-only --model replay must work without loading train.csv and must track model_sha256.
+    ckpt_a = result / "checkpoint" / "model.zip"
     reloaded = rc.run_cell(Cell("pse", "ppo_mlp", "F3", 1), data_root=synthetic["data_root"],
                            output_root=synthetic["out"] / "reload", manifest=synthetic["manifest"],
-                           total_timesteps=128, threads=1,
-                           model_path=result / "checkpoint" / "model.zip")
+                           total_timesteps=128, threads=1, model_path=ckpt_a)
     again = json.loads((Path(reloaded["result_dir"]) / "summary.json").read_text())
     assert again["training_performed"] is False
+    assert again["model_sha256"] is not None
     assert again["backtest"] == summary["backtest"]
+
+    # Same checkpoint is skipped; a different checkpoint at the same output_root is refused.
+    assert rc.run_cell(
+        Cell("pse", "ppo_mlp", "F3", 1), data_root=synthetic["data_root"],
+        output_root=synthetic["out"] / "reload", manifest=synthetic["manifest"],
+        total_timesteps=128, threads=1, model_path=ckpt_a,
+    )["status"] == "skipped"
+
+    ckpt_b = synthetic["out"] / "other_model.zip"
+    ckpt_b.write_bytes(ckpt_a.read_bytes() + b"\x00")
+    with pytest.raises(RuntimeError, match="different model checkpoint"):
+        rc.run_cell(
+            Cell("pse", "ppo_mlp", "F3", 1), data_root=synthetic["data_root"],
+            output_root=synthetic["out"] / "reload", manifest=synthetic["manifest"],
+            total_timesteps=128, threads=1, model_path=ckpt_b,
+        )
 
 
 # ── Parity helpers ───────────────────────────────────────────────────

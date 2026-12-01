@@ -1172,9 +1172,11 @@ def run_post_hoc(
         contrasts["block_length"], contrasts["n_bootstrap"] = block, draws
         contrasts["inference_role"] = "post_hoc_sensitivity"
         path = output_dir / f"contrasts_block{block}_B{draws}.csv"
+        seed_path = output_dir / f"seed_statistics_block{block}_B{draws}.csv"
         contrasts.to_csv(path, index=False)
-        seeds.to_csv(output_dir / f"seed_statistics_block{block}_B{draws}.csv", index=False)
+        seeds.to_csv(seed_path, index=False)
         files[f"contrasts_block{block}_B{draws}"] = path
+        files[f"seed_statistics_block{block}_B{draws}"] = seed_path
         if design.name == "signal_tuned":
             contrasts = pd.read_csv(path)  # the study read the completed block files back
         results[block, draws] = contrasts

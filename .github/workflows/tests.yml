@@ -29,8 +29,6 @@ jobs:
           python -m pip check
           python -c "import importlib.util; assert all(importlib.util.find_spec(p) is None for p in ('torch', 'stable_baselines3', 'optuna'))"
       - name: Run tests
-        # Two parametrised cases compare against the experiment runner,
-        # which is not released yet; they are deselected until it is.
-        run: python -m pytest -q unit_tests -k 'not primary_evaluation and not calibration'
+        run: python -m pytest -q unit_tests
       - name: Run the synthetic friction example
         run: python tools/synthetic_friction_example.py > /dev/null

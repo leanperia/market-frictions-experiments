@@ -29,8 +29,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from tools.manifest import DEFAULT_MANIFEST, Cell, expand, load_manifest  # noqa: E402
+from tools.run_cell import (  # noqa: E402
+    DEFAULT_RL_TIMESTEPS,
+    build_cell_config,
+    config_sha256,
+    is_rl,
+)
 
-THREAD_ENV_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+THREAD_ENV_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")
 
 
 def select_cells(
@@ -93,6 +99,8 @@ def run_one(
     ]
     if args.total_timesteps is not None:
         command += ["--total-timesteps", str(args.total_timesteps)]
+    if getattr(args, "asset_diagnostics", False):
+        command.append("--asset-diagnostics")
     if args.force:
         command.append("--force")
     t0 = time.time()
@@ -106,9 +114,29 @@ def run_one(
     }
 
 
-def is_done(cell: Cell, args: argparse.Namespace) -> bool:
+def expected_config_sha256(manifest: Dict[str, object], cell: Cell, total_timesteps: Optional[int]) -> str:
+    cfg = build_cell_config(manifest, cell, total_timesteps=total_timesteps)
+    if is_rl(cfg):
+        cfg.setdefault("training", {}).setdefault("total_timesteps", DEFAULT_RL_TIMESTEPS)
+    return config_sha256(cfg)
+
+
+def is_done(cell: Cell, args: argparse.Namespace, manifest: Optional[Dict[str, object]] = None) -> bool:
     suffix = "" if args.split == "test" else f"__{args.split}"
-    return (args.output_root / f"{cell.cell_id}{suffix}" / "summary.json").exists()
+    summary_path = args.output_root / f"{cell.cell_id}{suffix}" / "summary.json"
+    if not summary_path.exists():
+        return False
+    if manifest is None:
+        return True
+    try:
+        recorded = json.loads(summary_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    expected = expected_config_sha256(manifest, cell, args.total_timesteps)
+    # Only skip when the recorded configuration hash matches (and it was not a
+    # checkpoint-loaded replay masquerading as a trained run). Mismatches fall
+    # through to run_cell.py so it refuses cleanly unless --force is set.
+    return recorded.get("config_sha256") == expected and recorded.get("model_sha256") is None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -129,6 +157,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="BLAS and PyTorch threads per cell (the paper: 1 non-RL, 2 RL).")
     parser.add_argument("--total-timesteps", type=int, default=None)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--asset-diagnostics", action="store_true",
+                        help="Also write per-asset, per-day diagnostics for each cell.")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--list", action="store_true", help="Print the selected cells and stop.")
     return parser
@@ -152,7 +182,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.data_root is None:
         raise SystemExit("--data-root is required")
 
-    todo = [(i, c) for i, c in selected if args.force or not is_done(c, args)]
+    todo = [(i, c) for i, c in selected if args.force or not is_done(c, args, manifest)]
     print(f"[grid] {len(selected)} cells selected, {len(selected) - len(todo)} already done, "
           f"{len(todo)} to run with {args.workers} worker(s)", flush=True)
     env = cell_environment(args.threads_per_cell)

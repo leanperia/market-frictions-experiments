@@ -36,16 +36,47 @@ import copy
 import hashlib
 import json
 import math
+import os
 import platform
 import random
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-import numpy as np
-import pandas as pd
-import yaml
+THREAD_ENV_VARS = (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "TORCH_NUM_THREADS",
+)
+
+
+def _apply_cli_thread_env(argv: Sequence[str] | List[str]) -> None:
+    """Apply ``--threads`` to BLAS/OpenMP env vars before NumPy initializes."""
+    threads_val: Optional[str] = None
+    for i, token in enumerate(argv):
+        if token == "--threads" and i + 1 < len(argv):
+            threads_val = argv[i + 1]
+        elif token.startswith("--threads="):
+            threads_val = token.split("=", 1)[1]
+    if threads_val is None:
+        return
+    try:
+        n = max(1, int(threads_val))
+    except ValueError:
+        return
+    for var in THREAD_ENV_VARS:
+        os.environ[var] = str(n)
+
+
+if __name__ == "__main__":
+    _apply_cli_thread_env(sys.argv[1:])
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import yaml  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -192,6 +223,24 @@ def outage_calendar(cfg: Mapping[str, Any], data_root: Path) -> Optional[Path]:
     return None
 
 
+def _cfg_with_resolved_outage_calendar(cfg: Mapping[str, Any], data_root: Path) -> Dict[str, Any]:
+    """Return a copy of ``cfg`` with any outages layer calendar resolved under ``data_root``."""
+    layers = cfg.get("friction", {}).get("layers")
+    if not layers or not any(
+        isinstance(spec, Mapping) and spec.get("name") == "outages" for spec in layers
+    ):
+        return dict(cfg)
+    resolved = copy.deepcopy(dict(cfg))
+    for spec in resolved.get("friction", {}).get("layers", []):
+        if isinstance(spec, dict) and spec.get("name") == "outages":
+            params = spec.get("params")
+            if isinstance(params, dict) and params.get("calendar") is not None:
+                cal_path = resolve_data_path(params["calendar"], data_root)
+                if cal_path is not None:
+                    params["calendar"] = str(cal_path)
+    return resolved
+
+
 def build_env(cfg: Dict[str, Any], split: str, data_root: Path, seed: int):
     """Construct the friction-aware environment for one split (already reset)."""
     env_config = load_env_config(
@@ -202,7 +251,8 @@ def build_env(cfg: Dict[str, Any], split: str, data_root: Path, seed: int):
             cfg.get("data", {}).get("accounting_model") == "option1_crsp"
         ),
     )
-    return build_portfolio_env(env_config, cfg, seed=seed)
+    resolved_cfg = _cfg_with_resolved_outage_calendar(cfg, data_root)
+    return build_portfolio_env(env_config, resolved_cfg, seed=seed)
 
 
 def load_rf(cfg: Dict[str, Any], data_root: Path) -> Optional[pd.Series]:
@@ -345,6 +395,29 @@ def software_versions() -> Dict[str, str]:
 # ──────────────────────────────────────────────────────────────────────
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _configure_blas_threads(threads: Optional[int]) -> Dict[str, Any]:
+    if threads is None:
+        return {}
+    limit = max(1, int(threads))
+    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[var] = str(limit)
+    try:
+        from threadpoolctl import threadpool_limits
+
+        threadpool_limits(limits=limit)
+    except Exception:
+        pass
+    return {"blas_num_threads": limit}
+
+
 def run_cell(
     cell: Cell,
     *,
@@ -361,9 +434,10 @@ def run_cell(
 ) -> Dict[str, Any]:
     """Run one cell. Returns ``{"cell_id", "status", "result_dir"}``.
 
-    A cell whose ``summary.json`` exists with the same configuration hash is
-    skipped. If the configuration changed, the cell is refused unless
-    ``force`` is true.
+    A cell whose ``summary.json`` exists with the same configuration hash (and
+    the same ``model_sha256`` when ``--model`` is supplied) is skipped. If the
+    configuration or checkpoint changed, the cell is refused unless ``force``
+    is true.
     """
     if manifest is None:
         manifest = load_manifest(DEFAULT_MANIFEST)
@@ -376,19 +450,27 @@ def run_cell(
         cfg.setdefault("training", {}).setdefault("total_timesteps", DEFAULT_RL_TIMESTEPS)
     if model_path is not None and not rl:
         raise ValueError("--model applies to RL cells only")
+    model_sha256 = _file_sha256(Path(model_path)) if model_path is not None else None
     h = config_sha256(cfg)
 
     cell_id = cell.cell_id if split == "test" else f"{cell.cell_id}__{split}"
     result_dir = Path(output_root) / cell_id
     summary_path = result_dir / "summary.json"
     if summary_path.exists() and not force:
-        recorded = json.loads(summary_path.read_text()).get("config_sha256")
-        if recorded == h:
+        recorded_summary = json.loads(summary_path.read_text())
+        recorded = recorded_summary.get("config_sha256")
+        recorded_model_sha = recorded_summary.get("model_sha256")
+        if recorded == h and recorded_model_sha == model_sha256:
             print(f"[skip] {cell_id} (result exists)")
             return {"cell_id": cell_id, "status": "skipped", "result_dir": str(result_dir)}
+        if recorded != h:
+            raise RuntimeError(
+                f"{summary_path} exists with a different configuration "
+                f"({recorded} != {h}); use --force to replace it"
+            )
         raise RuntimeError(
-            f"{summary_path} exists with a different configuration "
-            f"({recorded} != {h}); use --force to replace it"
+            f"{summary_path} exists with a different model checkpoint "
+            f"({recorded_model_sha} != {model_sha256}); use --force to replace it"
         )
 
     result_dir.mkdir(parents=True, exist_ok=True)
@@ -398,7 +480,7 @@ def run_cell(
     rf_series = load_rf(cfg, data_root)
     benchmark_series = load_benchmark(cfg, data_root)
     versions = software_versions()
-    runtime: Dict[str, Any] = {}
+    runtime: Dict[str, Any] = _configure_blas_threads(threads)
     train_time = 0.0
     trained = False
     print(f"[cell] {cell_id}")
@@ -419,11 +501,12 @@ def run_cell(
         runtime.update(rl_tools.configure_torch_threads(threads))
         versions.update(rl_tools.software_versions())
         rl_tools.set_seed(seed)
-        train_env = build_env(cfg, "train", data_root, seed)
         if model_path is not None:
-            model = rl_tools.load_model(cfg, str(model_path), train_env, device=device)
+            env = build_env(cfg, split, data_root, seed)
+            model = rl_tools.load_model(cfg, str(model_path), env, device=device)
             print(f"[cell] loaded model {model_path}")
         else:
+            train_env = build_env(cfg, "train", data_root, seed)
             steps = int(cfg["training"]["total_timesteps"])
             print(f"[cell] training device={device} timesteps={steps}")
             t0 = time.time()
@@ -434,7 +517,7 @@ def run_cell(
             trained = True
             (result_dir / "checkpoint").mkdir(exist_ok=True)
             model.save(str(result_dir / "checkpoint" / "model"))
-        env = build_env(cfg, split, data_root, seed)
+            env = build_env(cfg, split, data_root, seed)
         bt_df, asset_df, trades_df, metrics = run_deterministic(
             model, env, rl=True, rf_series=rf_series, benchmark_series=benchmark_series
         )
@@ -464,6 +547,7 @@ def run_cell(
         "training_performed": trained,
         "total_timesteps": int(cfg["training"]["total_timesteps"]) if trained else 0,
         "model_loaded_from": str(model_path) if model_path is not None else None,
+        "model_sha256": model_sha256,
         "device": device if rl else "cpu",
         "train_time_seconds": train_time,
         "software": versions,
@@ -530,7 +614,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="RL training budget (default from config: 300,000).")
     parser.add_argument("--device", default="cpu", help="PyTorch device for RL (default cpu).")
     parser.add_argument("--threads", type=int, default=None,
-                        help="PyTorch threads for RL (the paper used 2).")
+                        help="BLAS and PyTorch threads (the paper used 1 non-RL, 2 RL).")
     parser.add_argument("--model", type=Path, default=None,
                         help="Evaluate this saved RL model instead of training.")
     parser.add_argument("--asset-diagnostics", action="store_true",

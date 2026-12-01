@@ -105,9 +105,7 @@ def assert_frozen_trace(trace, expected):
 
 @pytest.mark.parametrize("market", ["nyse", "pse"])
 @pytest.mark.parametrize("level", ["F0", "F1", "F2", "F3"])
-@pytest.mark.parametrize(
-    "caller", ["construction", "primary_evaluation", "calibration"]
-)
+@pytest.mark.parametrize("caller", ["construction", "run_cell"])
 def test_constructed_environment_preserves_the_frozen_synthetic_trace(
     market, level, caller
 ):
@@ -119,19 +117,12 @@ def test_constructed_environment_preserves_the_frozen_synthetic_trace(
             settings,
             seed=ORACLE["seed"],
         )
-    elif caller == "primary_evaluation":
-        from tools.run_experiment_cell import build_env
-
-        env = build_env(settings, PANEL, seed=ORACLE["seed"])
     else:
-        from tools.run_hparam_tuning import build_env
+        from tools.run_cell import build_env
 
-        env = build_env(
-            load_env_config(PANEL, require_option1_accounting=True),
-            settings,
-            reward_scaling=ORACLE["reward_scaling"],
-            seed=ORACLE["seed"],
-        )
+        runner_settings = copy.deepcopy(settings)
+        runner_settings["data"]["test_csv"] = PANEL.name
+        env = build_env(runner_settings, "test", PANEL.parent, seed=ORACLE["seed"])
     trace = _trace(env)
     expected = ORACLE["cases"][f"{market}__{level}"]
     assert_frozen_trace(trace, expected)
@@ -145,20 +136,20 @@ def test_constructed_environment_preserves_the_frozen_synthetic_trace(
     env.close()
 
 
-def test_calibration_reward_override_does_not_change_accounting_or_settings():
-    from tools.run_hparam_tuning import build_env
-
+def test_reward_scaling_override_does_not_change_accounting_or_settings():
     settings = _settings("pse", "F3")
     before = copy.deepcopy(settings)
+    scaled_settings = copy.deepcopy(settings)
+    scaled_settings["environment"]["reward_scaling"] = 7.5
     inputs = load_env_config(PANEL, require_option1_accounting=True)
     configured = build_portfolio_env(inputs, settings, seed=7)
-    calibrated = build_env(inputs, settings, seed=7, reward_scaling=7.5)
+    scaled = build_portfolio_env(inputs, scaled_settings, seed=7)
 
     for action in ORACLE["actions"]:
         state_a, reward_a, terminated_a, truncated_a, info_a = configured.step(
             np.array(action)
         )
-        state_b, reward_b, terminated_b, truncated_b, info_b = calibrated.step(
+        state_b, reward_b, terminated_b, truncated_b, info_b = scaled.step(
             np.array(action)
         )
         np.testing.assert_array_equal(state_a, state_b)
@@ -167,7 +158,7 @@ def test_calibration_reward_override_does_not_change_accounting_or_settings():
         assert _normal(info_a) == _normal(info_b)
     assert settings == before
     configured.close()
-    calibrated.close()
+    scaled.close()
 
 
 def test_construction_and_reset_keep_impact_and_settlement_state_independent():

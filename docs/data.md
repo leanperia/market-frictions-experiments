@@ -52,6 +52,20 @@ they have survivorship and look-ahead bias. The paper discusses this limitation.
 `tools/rf_series.py` converts annual percentages to daily decimals by dividing
 by 25,200.
 
+## Benchmarks
+
+`configs/base/` also points to optional daily benchmark series (`benchmark_csv`)
+used for benchmark-relative metrics (`information_ratio`, `jensen_alpha`,
+`beta`, `treynor_ratio`):
+
+| Market | Expected path under `data/` | Columns |
+|---|---|---|
+| U.S. | `benchmarks/spy_adjusted_close.csv` | `date`, `close` (or `Close`) |
+| PSE | `benchmarks/pse30_equal_weight_adjusted_close.csv` | `date`, `close` (or `Close`) |
+
+If a benchmark file is absent, `tools/run_cell.py` warns and leaves
+benchmark-relative metrics unset.
+
 ## Fingerprints
 
 Each file in `configs/tuned_stage1/` records SHA-256 fingerprints of the panels

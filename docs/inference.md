@@ -35,8 +35,9 @@ p = 1, so that the family size does not change.
 Robustness checks, as in the study:
 
 - Block length: every family is computed again with mean block lengths 10 and
-  42. A decision that changes is flagged (`flips_vs_primary`,
-  `block_length_sensitive`).
+  42. Every family records `flips_vs_primary` in
+  `headline_block_length_sensitivity.csv`; `primary` and `signal_tuned` also
+  flag `block_length_sensitive` on `headline_non_rl_vs_typical_rl.csv`.
 - Monte-Carlo borderline rule: if any Holm-adjusted p of the block-21 family
   is in [0.03, 0.07], the family is computed again with B = 100,000 and that
   result is reported. (It did not fire in the paper.) In `primary` the
