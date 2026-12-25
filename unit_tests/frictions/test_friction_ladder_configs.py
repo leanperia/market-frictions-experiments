@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from meta.frictions import build_impact_model, build_pipeline_from_config
+from market_frictions import build_impact_model, build_pipeline_from_config
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs" / "friction"
 
@@ -122,7 +122,7 @@ def test_f1_nyse_layers_and_params():
 
     # flat_spread=0.0004 in the YAML: the registry builds a constant spread
     # array and sets the floor to the flat value (overriding spread_floor's
-    # 0.0005 — see _build_spread in meta/frictions/registry.py, ADR-0001).
+    # 0.0005 — see _build_spread in market_frictions.registry, ADR-0001).
     spread = _layer(pipeline, "SpreadHaircut")
     assert spread.spread_floor == pytest.approx(0.0004)
     np.testing.assert_allclose(spread.spread_array, np.full((T, N), 0.0004))

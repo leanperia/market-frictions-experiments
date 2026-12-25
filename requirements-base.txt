@@ -1,0 +1,8 @@
+# Core PyPI dependencies (no VCS/GitHub URLs, suitable for offline wheelhouse installs).
+gymnasium==1.2.3
+numpy==2.2.6
+pandas==2.2.3
+PyYAML==6.0.3
+scipy==1.15.3
+scikit-learn==1.7.2
+pytest==9.1.1

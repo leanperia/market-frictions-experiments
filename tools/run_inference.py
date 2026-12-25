@@ -69,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--n-bootstrap", type=int, default=N_BOOTSTRAP,
                         help="Bootstrap draws (the paper: 10,000). Other values do not reproduce the paper.")
     parser.add_argument("--workers", type=int, default=1, help="Parallel processes for the contrasts.")
+    parser.add_argument(
+        "--allow-historical-unversioned",
+        action="store_true",
+        help="Allow uniform historical v0.1.0 summaries lacking software.market_frictions.",
+    )
     return parser
 
 
@@ -79,6 +84,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.cell_root, args.data_root, args.output_root,
         families=args.family, manifest=load_manifest(args.manifest),
         n_bootstrap=args.n_bootstrap, workers=args.workers,
+        allow_unversioned=args.allow_historical_unversioned,
     )
     for family, paths in files.items():
         for path in paths.values():

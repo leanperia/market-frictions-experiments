@@ -157,13 +157,19 @@ def compare_paths(ours: Path, ref: Path) -> Optional[Dict[str, Any]]:
 
 
 def compare_cell(cell: Cell, ours: Path, ref: Path, tolerance: float) -> Dict[str, Any]:
+    from tools.run_cell import execution_library_version
+
     our_summary = json.loads((ours / "summary.json").read_text())
     ref_summary = json.loads((ref / "summary.json").read_text())
+    expected_mf = execution_library_version()
+    recorded_mf = (our_summary.get("software") or {}).get("market_frictions")
     result: Dict[str, Any] = {
         "cell_id": cell.cell_id,
         "group": cell.group,
         "reference": str(ref),
         "config_hash_equal": our_summary["config_sha256"] == ref_summary.get("config_hash"),
+        "execution_library_version": recorded_mf,
+        "execution_library_equal": recorded_mf == expected_mf,
         "metrics": compare_metrics(our_summary["backtest"], ref_summary["backtest"], tolerance),
     }
     ref_cfg_path = ref / "merged_config.yaml"
@@ -236,9 +242,24 @@ def evaluate_reference_models(args: argparse.Namespace, cells: List[tuple[int, C
             continue
         jobs.append((index, cell, ref, model))
 
+    from tools.run_cell import _file_sha256, execution_library_version
+
+    expected_mf_version = execution_library_version()
+
     def work(job):
         index, cell, ref, model = job
-        if not (out_root / cell.cell_id / "summary.json").exists():
+        summary_path = out_root / cell.cell_id / "summary.json"
+        reuse = False
+        if summary_path.exists():
+            try:
+                rec = json.loads(summary_path.read_text())
+                reuse = (
+                    (rec.get("software") or {}).get("market_frictions") == expected_mf_version
+                    and rec.get("model_sha256") == _file_sha256(model)
+                )
+            except (OSError, json.JSONDecodeError):
+                reuse = False
+        if not reuse:
             result = run_one(index, cell, args=grid_args, extra_args=["--model", str(model)], env=env)
             if result["returncode"] != 0:
                 return {"cell_id": cell.cell_id, "error": f"run failed, see {result['log']}"}
@@ -253,7 +274,8 @@ def cell_status(result: Dict[str, Any]) -> str:
         return "error"
     m = result["metrics"]
     bad_config = not result["config_hash_equal"] or result.get("config_differences")
-    if m["mismatch"] or bad_config:
+    bad_version = not result.get("execution_library_equal", True)
+    if m["mismatch"] or bad_config or bad_version:
         return "mismatch"
     if m["within_tolerance"]:
         return "within_tolerance"
@@ -290,6 +312,8 @@ def print_table(title: str, results: List[Dict[str, Any]]) -> None:
         extra = ""
         if not r["config_hash_equal"]:
             extra += " [config hash differs]"
+        if not r.get("execution_library_equal", True):
+            extra += f" [market_frictions={r.get('execution_library_version')!r}]"
         if r.get("config_differences"):
             extra += f" [config: {'; '.join(r['config_differences'][:3])}]"
         print(f"- {r['cell_id']} ({s}): {detail}{extra}")
@@ -319,9 +343,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     cells = expand(manifest)
     deterministic = select_cells(cells, groups=DETERMINISTIC_GROUPS)
 
+    grid_failed = False
     if not args.compare_only:
         code = run_grid_subprocess(args, DETERMINISTIC_GROUPS)
         if code != 0:
+            grid_failed = True
             print("[parity] some cells failed; they are reported as errors")
 
     results = []
@@ -364,7 +390,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     report_path.write_text(json.dumps(report, indent=2, default=str))
     print(f"\n[parity] report: {report_path}")
     failed = [r for r in results + rl_results if cell_status(r) in ("mismatch", "error")]
-    return 1 if failed or rl_config["problems"] else 0
+    return 1 if grid_failed or failed or rl_config["problems"] else 0
 
 
 if __name__ == "__main__":

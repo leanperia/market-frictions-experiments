@@ -7,8 +7,9 @@ build equivalent panels from data that you are licensed to use.
 
 ## Panels
 
-`meta/data_adapters/local_panel.py` reads one long-format CSV per split
-(`train.csv`, `valid.csv`, `test.csv`), one row per trading date and ticker.
+`market_frictions.panel.load_env_config` (from the `market-frictions` package)
+reads one long-format CSV per split (`train.csv`, `valid.csv`, `test.csv`),
+one row per trading date and ticker.
 The base configurations in `configs/base/` give the expected paths under
 `data/` (ignored by git).
 

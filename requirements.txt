@@ -1,10 +1,7 @@
 # Core runtime and tests: friction pipeline, portfolio environment,
 # non-RL policies, metrics and synthetic example. CPU only.
 # No PyTorch, Stable-Baselines3, Optuna or private data required.
-gymnasium==1.2.3
-numpy==2.2.6
-pandas==2.2.3
-PyYAML==6.0.3
-scipy==1.15.3
-scikit-learn==1.7.2
-pytest==9.1.1
+# For air-gapped HPC nodes without GitHub access, use requirements-base.txt
+# together with a pre-built market-frictions wheel (see docs/runner.md).
+-r requirements-base.txt
+market-frictions @ git+https://github.com/leanperia/market-frictions.git@v0.2.0

@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from meta.frictions.board_lots import BoardLotRounding
-from meta.frictions.pipeline import TradeContext
+from market_frictions.board_lots import BoardLotRounding
+from market_frictions.pipeline import TradeContext
 
 
 def _ctx(trades, prices, share_factors=None, holdings=None):
@@ -69,9 +69,7 @@ class TestBoardLotsInLegalShareSpace:
 
 class TestDividendCrediting:
     def _env(self, dividend_array=None, share_factor_array=None):
-        from meta.env_market_impact.envs.env_portfolio_optimization_impact import (
-            PortfolioOptimizationImpactEnv,
-        )
+        from market_frictions.env import PortfolioOptimizationImpactEnv
         n_days, n_stocks = 6, 2
         price = np.full((n_days, n_stocks), 100.0)
         cfg = {
@@ -155,10 +153,8 @@ class TestDividendCrediting:
         the existing 50:50 mix, taking both holdings from 5,000 to 5,050 and
         pinning the intended total-return convention at terminal cash ~= 0.
         """
-        from meta.env_market_impact.envs.env_portfolio_optimization_impact import (
-            PortfolioOptimizationImpactEnv,
-        )
-        from meta.env_market_impact.envs.impact_models import BaselineImpactModel
+        from market_frictions.env import PortfolioOptimizationImpactEnv
+        from market_frictions.impact_models import BaselineImpactModel
         from meta.policies.classical import UniformBuyAndHold
 
         n_days, n_stocks = 4, 2
@@ -227,10 +223,8 @@ class TestDividendCrediting:
         assert info["dividend_income"] == pytest.approx(0.0)
 
     def test_ubah_small_dividend_never_sells_to_rebuild_cost_buffer(self):
-        from meta.env_market_impact.envs.env_portfolio_optimization_impact import (
-            PortfolioOptimizationImpactEnv,
-        )
-        from meta.env_market_impact.envs.impact_models import BaselineImpactModel
+        from market_frictions.env import PortfolioOptimizationImpactEnv
+        from market_frictions.impact_models import BaselineImpactModel
         from meta.policies.classical import UniformBuyAndHold
 
         prices = np.array(

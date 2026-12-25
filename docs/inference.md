@@ -161,10 +161,16 @@ p-values and decisions of the three families identical (the `primary` ones to
 the printed precision), the 24 seed-statistics rows and the cadence control
 identical.
 
-What is not verified: the runner produced the daily paths of only 6 of the 168
-F3 RL cells (all byte-identical to the study's). The other 162 F3 RL
-evaluations are expected to be identical as well (all 27 seed-1 models checked
-in [runner.md](runner.md) and these 6 were), but they were not repeated. A
-complete repetition of the inference from runner outputs alone needs the 168
-RL evaluations (about 3.5 minutes each on one core from the saved models, or a
-full training of each policy).
+What is not verified: the historical (`v0.1.0`) runner produced the daily paths
+of only 6 of the 168 F3 RL cells (all byte-identical to the study's). Under
+that historical execution model (`cifer-2027-camera-ready` / `198dfd0`), the
+other 162 F3 RL evaluations are expected to be identical as well (all 27
+seed-1 models checked in [runner.md](runner.md) and these 6 were), but they
+were not repeated. Note that `tools/inference.py` and `tools/run_inference.py`
+were added after the `cifer-2027-camera-ready` (`46f301f`) tag; on `main`
+(`market-frictions` `v0.2.0`), `run_inference.py` requires all collected F3
+cells to match the installed `market_frictions` version (pass
+`--allow-historical-unversioned` only when re-running inference on uniform
+historical `v0.1.0` outputs). A complete repetition of the inference from
+runner outputs alone needs the 168 RL evaluations (about 3.5 minutes each on
+one core from the saved models, or a full training of each policy).

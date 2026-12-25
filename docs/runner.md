@@ -98,7 +98,41 @@ python tools/run_cell.py --data-root "$DATA" --output-root "$OUT" \
     --index "$SLURM_ARRAY_TASK_ID" --threads 2
 ```
 
+On an air-gapped HPC node without outbound GitHub access, do **not** run
+`pip install -r requirements.txt` directly (that file references the GitHub
+tag). Instead, stage a self-contained wheelhouse on a connected machine with
+matching Python/OS/CPU ABI, transfer it to the cluster, install strictly
+offline using `requirements-base.txt` (which contains no VCS URLs), and verify:
+
+```bash
+# 1. On a connected machine (matching Python 3.10 + Linux x86_64):
+mkdir -p wheelhouse
+python -m build --wheel /path/to/market-frictions -o wheelhouse/
+pip download -r requirements-base.txt -d wheelhouse/
+pip download torch==2.12.0 stable-baselines3==2.8.0 optuna==4.8.0 -d wheelhouse/
+
+# 2. On the offline HPC node:
+pip install --no-index --find-links wheelhouse/ -r requirements-base.txt market-frictions==0.2.0
+pip install --no-index --find-links wheelhouse/ torch==2.12.0 stable-baselines3==2.8.0 optuna==4.8.0
+pip check
+python -c "import market_frictions as mf; assert mf.__version__ == '0.2.0'"
+```
+
+Use a fresh, version-specific `--output-root` (e.g., `runs/cells_v0_2_0/`) for
+a new campaign. Each completed `summary.json` records
+`software.market_frictions` (`"0.2.0"`) alongside `config_sha256`; both the
+runner (`run_cell.py` / `run_grid.py`) and inference (`run_inference.py`)
+refuse to reuse or mix summaries produced by a different or missing execution
+library version unless overridden explicitly.
+
 ## Parity with the paper
+
+Exact bit-for-bit parity with the CIFEr 2027 paper results is preserved at the
+git tag `cifer-2027-camera-ready` (`market-frictions` `v0.1.0`). On `main`, the
+runner executes against `market-frictions` `v0.2.0`, which fixes the
+formal-verification defects (`MF-FV-01`–`MF-FV-10`, including PSE board-lot
+double rounding and NYSE unsettled-cash reservation under F3). All 748 effective
+cell configurations (`config_sha256` and `merged_config.yaml`) remain unchanged.
 
 `tools/check_parity.py` runs every deterministic cell (76) and compares
 `summary.json["backtest"]` and the effective configuration with the original

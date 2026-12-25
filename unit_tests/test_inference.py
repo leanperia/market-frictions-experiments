@@ -128,13 +128,36 @@ def test_family_definitions_match_the_paper():
 # ── synthetic cell results ──────────────────────────────────────────────────
 
 
-def write_cell(root: Path, market: str, algo: str, seed: int, values: np.ndarray, dates) -> None:
+def write_cell(
+    root: Path,
+    market: str,
+    algo: str,
+    seed: int,
+    values: np.ndarray,
+    dates,
+    *,
+    market_frictions_version: str | None = "default",
+) -> None:
+    import market_frictions
+
     d = root / f"{market}__{algo}__F3__seed{seed}"
     (d / "backtest").mkdir(parents=True, exist_ok=True)
     pd.DataFrame({"date": [x.strftime("%Y-%m-%d") for x in dates], "portfolio_value": values}).to_csv(
         d / "backtest" / "portfolio_values.csv", index=False)
-    summary = {"seed": seed, "backtest": {"sharpe_ratio_rf": 0.0, "total_return": float(values[-1] / values[0] - 1),
-                                          "total_turnover": float(seed)}}
+    software = {}
+    if market_frictions_version == "default":
+        software["market_frictions"] = market_frictions.__version__
+    elif market_frictions_version is not None:
+        software["market_frictions"] = market_frictions_version
+    summary = {
+        "seed": seed,
+        "software": software,
+        "backtest": {
+            "sharpe_ratio_rf": 0.0,
+            "total_return": float(values[-1] / values[0] - 1),
+            "total_turnover": float(seed),
+        },
+    }
     (d / "summary.json").write_text(json.dumps(summary))
 
 
@@ -302,3 +325,42 @@ def test_parity_comparison_marks_incomplete_rows(tmp_path):
     assert out["differences"][0]["column"] == "pvalue_primary_uncorrected"
     cells = cip.needed_cells(["primary"])
     assert len(cells) == 2 * (9 + 4 * 21)
+
+
+def test_inference_rejects_stale_or_mixed_execution_library_versions(tmp_path):
+    data_root, cells, _ = synthetic_world(tmp_path)
+    target = cells / "nyse__ubah__F3__seed1" / "summary.json"
+    original = json.loads(target.read_text())
+
+    # Mixing one stale v0.1.0 cell into a v0.2.0 directory must fail loudly.
+    bad = json.loads(json.dumps(original))
+    bad["software"]["market_frictions"] = "0.1.0"
+    target.write_text(json.dumps(bad))
+    with pytest.raises(RuntimeError, match="Incompatible market_frictions version"):
+        inf.run_inference(cells, data_root, tmp_path / "out_bad", families=["primary"],
+                          n_bootstrap=10, log=lambda _: None)
+    with pytest.raises(RuntimeError, match="Incompatible market_frictions version"):
+        inf.collect_inputs(cells, inf.required_algorithms(["primary"]))
+
+    # Uniform foreign version (e.g. "9.9.9") must fail even with direct collect_inputs() or allow_unversioned=True.
+    for path in cells.glob("*/summary.json"):
+        doc = json.loads(path.read_text())
+        doc["software"]["market_frictions"] = "9.9.9"
+        path.write_text(json.dumps(doc))
+    with pytest.raises(RuntimeError, match="Incompatible market_frictions version"):
+        inf.collect_inputs(cells, inf.required_algorithms(["primary"]))
+    with pytest.raises(RuntimeError, match="Incompatible market_frictions version"):
+        inf.run_inference(cells, data_root, tmp_path / "out_foreign", families=["primary"],
+                          n_bootstrap=10, allow_unversioned=True, log=lambda _: None)
+
+    # Uniform historical unversioned directory: rejected by default, accepted with allow_unversioned=True.
+    for path in cells.glob("*/summary.json"):
+        doc = json.loads(path.read_text())
+        doc["software"].pop("market_frictions", None)
+        path.write_text(json.dumps(doc))
+    with pytest.raises(RuntimeError, match="Incompatible market_frictions version"):
+        inf.run_inference(cells, data_root, tmp_path / "out_unv", families=["primary"],
+                          n_bootstrap=10, log=lambda _: None)
+    out = inf.run_inference(cells, data_root, tmp_path / "out_hist", families=["primary"],
+                            n_bootstrap=10, allow_unversioned=True, log=lambda _: None)
+    assert out["primary"]["headline"].exists()

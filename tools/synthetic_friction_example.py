@@ -18,10 +18,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from meta.env_market_impact.envs.env_portfolio_optimization_impact import (  # noqa: E402
-    build_portfolio_env,
-)
-from meta.frictions.diagnostics import flatten_step_info  # noqa: E402
+from market_frictions.diagnostics import flatten_step_info  # noqa: E402
+from market_frictions.env import build_portfolio_env  # noqa: E402
 
 
 def run_example(market: str) -> dict:

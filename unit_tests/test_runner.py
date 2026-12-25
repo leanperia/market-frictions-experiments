@@ -222,6 +222,7 @@ def test_non_rl_cell_writes_one_result_directory(synthetic, strategy, friction):
     assert summary["algo"] == strategy
     assert summary["friction_level"] == friction
     assert summary["policy_kind"] == "non_rl"
+    assert summary["software"]["market_frictions"] == "0.2.0"
     assert summary["training_performed"] is False
     assert summary["backtest"]["n_days"] == 35
     if strategy == "zscore_tuned":
@@ -302,6 +303,46 @@ def test_grid_runs_selected_cells_and_skips_done(synthetic, capsys):
     summary_path.write_text(json.dumps(stale))
     assert grid_main(argv) == 1
     assert grid_main(argv + ["--force"]) == 0
+
+    # Stale or missing market_frictions version must NOT be silently skipped by run_cell or run_grid.
+    for stale_version in (None, "0.1.0"):
+        stale = json.loads(summary_path.read_text())
+        if stale_version is None:
+            stale.get("software", {}).pop("market_frictions", None)
+        else:
+            stale.setdefault("software", {})["market_frictions"] = stale_version
+        summary_path.write_text(json.dumps(stale))
+        with pytest.raises(RuntimeError, match="different execution library version"):
+            rc.run_cell(
+                Cell("pse", "ubah", "F2", 1),
+                data_root=synthetic["data_root"],
+                output_root=synthetic["out"],
+                manifest=synthetic["manifest"],
+            )
+        assert grid_main(argv) == 1
+    assert grid_main(argv + ["--force"]) == 0
+
+    # is_done with manifest=None and compare_cell must also reject stale versions.
+    from types import SimpleNamespace
+    from tools.check_parity import cell_status, compare_cell
+    from tools.run_grid import is_done
+
+    stale = json.loads(summary_path.read_text())
+    stale.setdefault("software", {})["market_frictions"] = "0.1.0"
+    summary_path.write_text(json.dumps(stale))
+    assert not is_done(
+        Cell("pse", "ubah", "F2", 1),
+        SimpleNamespace(split="test", output_root=synthetic["out"], total_timesteps=None),
+        manifest=None,
+    )
+    ref_dir = synthetic["out"] / "ref_copy"
+    ref_dir.mkdir()
+    ref_summary = json.loads(summary_path.read_text())
+    ref_summary["config_hash"] = ref_summary["config_sha256"]
+    (ref_dir / "summary.json").write_text(json.dumps(ref_summary))
+    cmp_res = compare_cell(Cell("pse", "ubah", "F2", 1), summary_path.parent, ref_dir, 1e-12)
+    assert cmp_res["execution_library_equal"] is False
+    assert cell_status(cmp_res) == "mismatch"
 
 
 def test_outage_calendar_resolves_under_external_data_root(synthetic):

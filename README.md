@@ -12,22 +12,21 @@ PPO-EIIE, SAC, TD3) with eight passive, risk-model, signal-based and momentum
 strategies in a U.S. and a Philippine Stock Exchange (PSE) proxy, under a ladder
 of four modelled execution scenarios (F0–F3).
 
-> **Status (November 2026).** This repository contains the execution model, the
-> portfolio environment, the non-RL strategies, the metrics, all experiment
-> configurations, the complete RL hyperparameters, the experiment runner and the
-> statistical inference. The simulation study and the table and figure builders
-> will follow (see [Roadmap](#roadmap)). Licensed market data are not included
-> (see [docs/data.md](docs/data.md)).
+> **Status (December 2026).** `main` now depends on the standalone,
+> formally verified [`market-frictions`](https://github.com/leanperia/market-frictions)
+> library (`v0.2.0`, resolving formal-verification defects `MF-FV-01`–`MF-FV-10`).
+> This repository contains the non-RL strategies, EIIE extractor, metrics, all
+> experiment configurations, the complete RL hyperparameters, the experiment
+> runner and the statistical inference. Exact CIFEr 2027 bit-parity code is
+> permanently preserved at the tag `cifer-2027-camera-ready` (`market-frictions`
+> `v0.1.0`). Licensed market data are not included (see [docs/data.md](docs/data.md)).
 
 ## Contents
 
 | Path | Content |
 |---|---|
-| `meta/frictions/` | Friction pipeline: fees, spread, volume cap, market impact, settlement, board lots, execution timing, outages, diagnostics |
-| `meta/frictions/markets/` | U.S. and PSE market rules with effective dates |
-| `meta/env_market_impact/envs/` | Portfolio environment with market impact (Gymnasium) and impact models |
+| `market-frictions` (`v0.2.0`, external dependency) | Friction pipeline, U.S./PSE market rules, Gymnasium portfolio environment, market-impact models, and panel CSV loader |
 | `meta/policies/` | Non-RL strategies (UBAH, UCRP, Markowitz, HRP, ERC, Z-score, MACD, CSM-LO) and the EIIE feature extractor |
-| `meta/data_adapters/` | Loader from long-format panel CSVs to the environment |
 | `tools/portfolio_metrics.py`, `tools/rf_series.py` | Performance metrics and risk-free alignment |
 | `tools/run_cell.py`, `tools/run_grid.py` | Experiment runner: one cell, or a grid on one computer ([docs/runner.md](docs/runner.md)) |
 | `tools/check_parity.py` | Comparison of runner results with the original result files of the paper |
@@ -111,18 +110,26 @@ the cadence control and the post hoc signal-tuning family) to
 `runs/inference/` ([docs/inference.md](docs/inference.md)).
 
 What is verified (with the original data, see [docs/runner.md](docs/runner.md)):
-all 76 deterministic cells of the paper reproduce bit for bit, the configuration
-of all 672 RL cells is identical, 27 saved RL models of the study give bit-identical
-test results, and one complete RL training (PPO-MLP, PSE, F3, seed 1) reproduced
-the study's model byte for byte. Bit-identical results need the same CPU
-kernels and thread counts as the study; on a CPU with AVX-512, Markowitz and ERC
-differ by about 1e-3 in Sharpe ratio unless you select the AVX2 kernels
-(docs/runner.md). The other 671 RL trainings were not repeated. The inference
-code reproduces all 20 inference result files of the paper byte for byte (all
-p-values and Holm decisions of the primary, signal-tuning and dividend
-families) from the study's daily portfolio values; of these inputs, the runner
-regenerated the 22 deterministic F3 cells and 6 of the 168 F3 RL cells
-(from saved models), all byte-identical ([docs/inference.md](docs/inference.md)).
+at the tag `cifer-2027-camera-ready` (`46f301f`, historical `v0.1.0` execution
+model), all 76 deterministic cells of the paper reproduce bit for bit, the
+configuration of all 672 RL cells is identical, 27 saved RL models of the study
+give bit-identical test results, and one complete RL training (PPO-MLP, PSE,
+F3, seed 1) reproduced the study's model byte for byte. On subsequent commits
+prior to the `v0.2.0` migration (`d916e0e`–`198dfd0`), the statistical
+inference suite was added and verified to reproduce all 20 inference result
+files of the paper byte for byte (all p-values and Holm decisions of the
+primary, signal-tuning and dividend families) from the study's daily portfolio
+values; of those inputs, the historical runner regenerated the 22 deterministic
+F3 cells and 6 of the 168 F3 RL cells (from saved models), all byte-identical
+([docs/inference.md](docs/inference.md)). On `main` (`market-frictions`
+`v0.2.0`), F3 execution reflects the formal-verification fixes for board-lot
+double rounding (`MF-FV-01`), unsettled-cash reservation (`MF-FV-03`), and
+dividend-tag conservation (`MF-FV-07`), so F3 metrics intentionally differ from
+the historical `v0.1.0` snapshot while all 748 effective cell configurations
+remain unchanged. Bit-identical results need the same CPU kernels and thread
+counts as the study; on a CPU with AVX-512, Markowitz and ERC differ by about
+1e-3 in Sharpe ratio unless you select the AVX2 kernels (docs/runner.md). The
+other 671 RL trainings were not repeated.
 
 ## Roadmap
 
@@ -136,14 +143,15 @@ regenerated the 22 deterministic F3 cells and 6 of the 168 F3 RL cells
    error and detection rates, and the table and figure builders.
 3. **Data preparation.** Instructions to build the panels from your own licensed
    data, checked against the fingerprints in `configs/tuned_stage1/`.
-4. **`market-frictions` library.** The execution model will move to a separate,
-   installable package with a stable API. This repository will then depend on a
-   pinned version. The paper's state is kept at the tag `cifer-2027-camera-ready`.
+4. **`market-frictions` library.** Done: the execution model, environment,
+   impact models, and panel loader now come from the pinned `market-frictions`
+   `v0.2.0` dependency (`requirements.txt`). The paper's exact `v0.1.0` state
+   is kept at the tag `cifer-2027-camera-ready`.
 
 ## Notes on the code
 
-- The `meta/` package name comes from the FinRL-Meta fork in which this code was
-  developed. It will change when the library is extracted.
+- The remaining `meta/policies/` package name comes from the FinRL-Meta fork in
+  which these strategies were developed.
 - Code comments that refer to `ADR-NNNN` refer to decision records in the private
   development repository.
 

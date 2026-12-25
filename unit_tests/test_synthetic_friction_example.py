@@ -55,6 +55,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     assert sum(row["costs"]["impact"] for row in steps) > 0
     assert any(row["in_transit_cash"] > 0 for row in steps)
     assert all(row["cash"] >= 0 for row in steps)
+    assert all(row["cash"] >= row["in_transit_cash"] - 1e-6 for row in steps)
     for row in steps:
         for name in ("intended_weights", "realized_weights"):
             assert len(row[name]) == 3

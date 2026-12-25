@@ -82,11 +82,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from meta.data_adapters.local_panel import load_env_config  # noqa: E402
-from meta.env_market_impact.envs.env_portfolio_optimization_impact import (  # noqa: E402
-    build_portfolio_env,
-)
-from meta.frictions.diagnostics import expand_asset_step_info, flatten_step_info  # noqa: E402
+from market_frictions.diagnostics import expand_asset_step_info, flatten_step_info  # noqa: E402
+from market_frictions.env import build_portfolio_env  # noqa: E402
+from market_frictions.panel import load_env_config  # noqa: E402
 from meta.policies import build_non_rl_policy  # noqa: E402
 from tools.manifest import (  # noqa: E402
     DEFAULT_MANIFEST,
@@ -375,6 +373,12 @@ def _json_safe(value: Any, *, path: str, degenerate: List[Dict[str, str]]) -> An
     return value
 
 
+def execution_library_version() -> str:
+    import market_frictions
+
+    return str(market_frictions.__version__)
+
+
 def software_versions() -> Dict[str, str]:
     import gymnasium
     import scipy
@@ -382,6 +386,7 @@ def software_versions() -> Dict[str, str]:
 
     return {
         "python": platform.python_version(),
+        "market_frictions": execution_library_version(),
         "numpy": np.__version__,
         "pandas": pd.__version__,
         "scipy": scipy.__version__,
@@ -453,6 +458,7 @@ def run_cell(
     model_sha256 = _file_sha256(Path(model_path)) if model_path is not None else None
     h = config_sha256(cfg)
 
+    expected_mf_version = execution_library_version()
     cell_id = cell.cell_id if split == "test" else f"{cell.cell_id}__{split}"
     result_dir = Path(output_root) / cell_id
     summary_path = result_dir / "summary.json"
@@ -460,7 +466,14 @@ def run_cell(
         recorded_summary = json.loads(summary_path.read_text())
         recorded = recorded_summary.get("config_sha256")
         recorded_model_sha = recorded_summary.get("model_sha256")
-        if recorded == h and recorded_model_sha == model_sha256:
+        recorded_mf_version = (recorded_summary.get("software") or {}).get(
+            "market_frictions"
+        )
+        if (
+            recorded == h
+            and recorded_model_sha == model_sha256
+            and recorded_mf_version == expected_mf_version
+        ):
             print(f"[skip] {cell_id} (result exists)")
             return {"cell_id": cell_id, "status": "skipped", "result_dir": str(result_dir)}
         if recorded != h:
@@ -468,9 +481,15 @@ def run_cell(
                 f"{summary_path} exists with a different configuration "
                 f"({recorded} != {h}); use --force to replace it"
             )
+        if recorded_model_sha != model_sha256:
+            raise RuntimeError(
+                f"{summary_path} exists with a different model checkpoint "
+                f"({recorded_model_sha} != {model_sha256}); use --force to replace it"
+            )
         raise RuntimeError(
-            f"{summary_path} exists with a different model checkpoint "
-            f"({recorded_model_sha} != {model_sha256}); use --force to replace it"
+            f"{summary_path} exists with a different execution library version "
+            f"(market_frictions={recorded_mf_version!r} != {expected_mf_version!r}); "
+            "use a fresh --output-root or --force to replace it"
         )
 
     result_dir.mkdir(parents=True, exist_ok=True)

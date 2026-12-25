@@ -622,6 +622,8 @@ def collect_inputs(
     rl_algorithms: Sequence[str] = RL_ALGORITHMS,
     seeds: Sequence[int] = EVALUATION_SEEDS,
     markets: Sequence[str] = MARKETS,
+    expected_market_frictions: Optional[str] = None,
+    allow_unversioned: bool = False,
 ) -> pd.DataFrame:
     """One row per F3 cell result found under ``cell_root``.
 
@@ -629,20 +631,44 @@ def collect_inputs(
     runner's layout). RL strategies use seeds ``seeds``; deterministic
     strategies use seed 1 and get the seed label 0, as in the study. A missing
     cell is simply absent; the family builder then enters its contrasts at p = 1.
+    Refuses mixed or mismatched ``software.market_frictions`` versions so stale
+    v0.1.0 outputs cannot silently contaminate a v0.2.0 campaign.
     (origin: _cell_row, load_stage2_rl_cells, load_stage1_grid_cells)
     """
+    import market_frictions
+
     rows = []
+    seen_versions: Dict[Optional[str], List[str]] = {}
+    mismatched: List[str] = []
+    if allow_unversioned:
+        target_version: Optional[str] = None
+    else:
+        target_version = (
+            expected_market_frictions
+            if expected_market_frictions is not None
+            else str(market_frictions.__version__)
+        )
     cell_root = Path(cell_root)
     for market in markets:
         friction = HEADLINE_FRICTION[market]
         for algo in algorithms:
             rl = algo in rl_algorithms
             for seed in (seeds if rl else (1,)):
-                cell_dir = cell_root / f"{market}__{algo}__{friction}__seed{seed}"
+                cell_name = f"{market}__{algo}__{friction}__seed{seed}"
+                cell_dir = cell_root / cell_name
                 summary_path = cell_dir / "summary.json"
                 if not summary_path.exists():
                     continue
                 summary = json.loads(summary_path.read_text())
+                mf_ver = (summary.get("software") or {}).get("market_frictions")
+                seen_versions.setdefault(mf_ver, []).append(cell_name)
+                if allow_unversioned:
+                    # Historical unversioned override ONLY permits missing version (None),
+                    # never an arbitrary foreign version such as "9.9.9".
+                    if mf_ver is not None:
+                        mismatched.append(f"{cell_name} ({mf_ver!r})")
+                elif mf_ver != target_version:
+                    mismatched.append(f"{cell_name} ({mf_ver!r})")
                 bt = summary.get("backtest", {}) or {}
                 pv_path = cell_dir / "backtest" / "portfolio_values.csv"
                 rows.append({
@@ -655,6 +681,24 @@ def collect_inputs(
                     "turnover": bt.get("total_turnover", bt.get("turnover")),
                     "pv_path": str(pv_path) if pv_path.exists() else None,
                 })
+    if mismatched:
+        sample = ", ".join(mismatched[:5])
+        more = f" (+{len(mismatched) - 5} more)" if len(mismatched) > 5 else ""
+        expected_desc = "None (unversioned historical)" if allow_unversioned else repr(target_version)
+        raise RuntimeError(
+            f"Incompatible market_frictions version under {cell_root} "
+            f"(expected {expected_desc}): {sample}{more}. "
+            "Use a single-version cell directory matching the installed library or pass "
+            "--allow-historical-unversioned only for unversioned historical v0.1.0 outputs."
+        )
+    if len(seen_versions) > 1:
+        summary_counts = ", ".join(
+            f"{ver!r}: {len(cells)} cells" for ver, cells in sorted(seen_versions.items(), key=lambda kv: str(kv[0]))
+        )
+        raise RuntimeError(
+            f"Mixed market_frictions versions under {cell_root}: {summary_counts}. "
+            "Refusing to aggregate cells produced by different execution library versions."
+        )
     return pd.DataFrame(rows, columns=INPUT_COLUMNS)
 
 
@@ -1235,6 +1279,8 @@ def run_inference(
     project_root: Optional[Path] = None,
     n_bootstrap: int = N_BOOTSTRAP,
     workers: int = 1,
+    expected_market_frictions: Optional[str] = None,
+    allow_unversioned: bool = False,
     log: Callable[[str], None] = print,
 ) -> Dict[str, Dict[str, Path]]:
     """Run the selected families on the cell results under ``cell_root``.
@@ -1243,6 +1289,8 @@ def run_inference(
     primary family (it reports the primary Holm p of the shared contrasts), so
     ``primary`` is added when ``signal_tuned`` is selected.
     """
+    import market_frictions
+
     from tools.manifest import DEFAULT_MANIFEST, PROJECT_ROOT, load_manifest
 
     unknown = [f for f in families if f not in FAMILIES]
@@ -1252,7 +1300,17 @@ def run_inference(
     manifest = manifest or load_manifest(DEFAULT_MANIFEST)
     project_root = project_root or PROJECT_ROOT
     rf_by_market, dates_by_market = load_market_inputs(manifest, Path(data_root), Path(project_root))
-    inputs = collect_inputs(Path(cell_root), required_algorithms(selected))
+    target_version = (
+        None
+        if allow_unversioned
+        else (expected_market_frictions or str(market_frictions.__version__))
+    )
+    inputs = collect_inputs(
+        Path(cell_root),
+        required_algorithms(selected),
+        expected_market_frictions=target_version,
+        allow_unversioned=allow_unversioned,
+    )
     log(f"[inference] {len(inputs)} cell results under {cell_root}")
     cache = ContrastCache(workers=workers)
     out: Dict[str, Dict[str, Path]] = {}

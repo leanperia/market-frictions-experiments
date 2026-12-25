@@ -33,6 +33,7 @@ from tools.run_cell import (  # noqa: E402
     DEFAULT_RL_TIMESTEPS,
     build_cell_config,
     config_sha256,
+    execution_library_version,
     is_rl,
 )
 
@@ -126,17 +127,21 @@ def is_done(cell: Cell, args: argparse.Namespace, manifest: Optional[Dict[str, o
     summary_path = args.output_root / f"{cell.cell_id}{suffix}" / "summary.json"
     if not summary_path.exists():
         return False
-    if manifest is None:
-        return True
     try:
         recorded = json.loads(summary_path.read_text())
     except (OSError, json.JSONDecodeError):
         return False
+    recorded_mf_version = (recorded.get("software") or {}).get("market_frictions")
+    if recorded_mf_version != execution_library_version() or recorded.get("model_sha256") is not None:
+        return False
+    if manifest is None:
+        return True
     expected = expected_config_sha256(manifest, cell, args.total_timesteps)
-    # Only skip when the recorded configuration hash matches (and it was not a
-    # checkpoint-loaded replay masquerading as a trained run). Mismatches fall
-    # through to run_cell.py so it refuses cleanly unless --force is set.
-    return recorded.get("config_sha256") == expected and recorded.get("model_sha256") is None
+    # Only skip when the recorded configuration hash AND execution library
+    # version match (and it was not a checkpoint-loaded replay masquerading as
+    # a trained run). Mismatches fall through to run_cell.py so it refuses
+    # cleanly unless --force is set.
+    return recorded.get("config_sha256") == expected
 
 
 def build_parser() -> argparse.ArgumentParser:
